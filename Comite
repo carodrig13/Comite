@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Desafío Gastronómico y del Café</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f7f7;
+            color: #333;
+        }
+        /* Estilos personalizados para el juego */
+        .card {
+            background-color: white;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            transition: transform 0.2s;
+        }
+        .btn-option {
+            background-color: #EFEFEF;
+            color: #333;
+            transition: background-color 0.15s, transform 0.1s;
+        }
+        .btn-option:hover {
+            background-color: #e0e0e0;
+            transform: translateY(-1px);
+        }
+        .btn-correct {
+            background-color: #4CAF50 !important; /* Verde */
+            color: white !important;
+            animation: pulse-correct 0.5s;
+        }
+        .btn-incorrect {
+            background-color: #F44336 !important; /* Rojo */
+            color: white !important;
+            animation: shake 0.5s;
+        }
+        .btn-primary {
+            background-color: #6D28D9; /* Púrpura oscuro */
+            color: white;
+            transition: background-color 0.2s;
+        }
+        .btn-primary:hover {
+            background-color: #5B21B6;
+        }
+        /* Animaciones */
+        @keyframes pulse-correct {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.02); }
+            100% { transform: scale(1); }
+        }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-5px); }
+            40%, 80% { transform: translateX(5px); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="app" class="min-h-screen p-4 flex flex-col items-center justify-start">
+        
+        <header class="w-full max-w-lg mb-6">
+            <h1 class="text-3xl font-extrabold text-center text-gray-800 tracking-tight">
+                Desafío Gastronómico
+            </h1>
+            <p class="text-sm text-center text-gray-500 mt-1">¿Qué tanto sabes de café, cocina y equipos?</p>
+            <p id="user-info" class="text-xs text-center text-gray-400 mt-2">Cargando...</p>
+        </header>
+
+        <!-- Contenedor Principal del Juego -->
+        <div id="game-container" class="w-full max-w-lg">
+            
+            <!-- Marcadores y Progreso -->
+            <div id="stats" class="flex justify-between items-center mb-4 text-sm font-semibold text-gray-700">
+                <span id="score">Puntuación: 0</span>
+                <span id="question-count">Pregunta: 0/10</span>
+                <span id="timer">Tiempo: 60s</span>
+            </div>
+
+            <!-- Área de Pregunta -->
+            <div id="quiz-area" class="card p-6 mb-6">
+                <p id="question-text" class="text-lg font-bold mb-4 min-h-16 text-center">
+                    Presiona "Iniciar Juego" para comenzar el desafío.
+                </p>
+                <div id="options-container" class="space-y-3">
+                    <!-- Opciones de respuesta se inyectarán aquí -->
+                </div>
+                <button id="start-button" onclick="startGame()" class="btn-primary w-full mt-6 py-3 rounded-xl font-bold text-lg">
+                    Iniciar Juego
+                </button>
+            </div>
+
+            <!-- Leaderboard -->
+            <div id="leaderboard-card" class="card p-4">
+                <h2 class="text-xl font-bold mb-3 text-gray-800 border-b pb-2">Clasificación Global</h2>
+                <ul id="leaderboard-list" class="space-y-2">
+                    <li class="text-gray-500 text-center">Cargando clasificación...</li>
+                </ul>
+            </div>
+            
+        </div>
+
+        <!-- Modal de Fin de Juego/Mensajes (No usar alert()) -->
+        <div id="game-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden items-center justify-center z-50 p-4">
+            <div class="card p-6 w-full max-w-sm text-center">
+                <h3 id="modal-title" class="text-2xl font-bold mb-3 text-purple-700"></h3>
+                <p id="modal-message" class="mb-5 text-gray-700"></p>
+                <button onclick="hideModal(); resetGame();" class="btn-primary w-full py-2 rounded-xl font-semibold">
+                    Jugar de Nuevo
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection, query } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Establecer nivel de log para depuración de Firestore
+        setLogLevel('debug');
+
+        // Variables Globales de Firebase (PROPORCIONADAS POR EL ENTORNO)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db;
+        let auth;
+        let userId = null;
+        let isAuthReady = false;
+
+        window.db = db;
+        window.auth = auth;
+
+        if (firebaseConfig) {
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+
+            // 1. Manejo de Autenticación
+            onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    userId = user.uid;
+                } else {
+                    // Si no hay usuario, inicia sesión anónimamente o con el token.
+                    try {
+                        if (initialAuthToken) {
+                            await signInWithCustomToken(auth, initialAuthToken);
+                        } else {
+                            await signInAnonymously(auth);
+                        }
+                    } catch (error) {
+                        console.error("Error during initial sign-in:", error);
+                        // Fallback user ID if sign-in fails
+                        userId = `guest-${Math.random().toString(36).substring(2, 9)}`; 
+                    }
+                }
+                
+                // Asegurar que el userId esté establecido antes de continuar
+                if (!userId) {
+                     userId = auth.currentUser?.uid || `guest-${Math.random().toString(36).substring(2, 9)}`;
+                }
+                
+                document.getElementById('user-info').textContent = `Tu ID: ${userId}`;
+                window.userId = userId;
+                isAuthReady = true;
+                window.isAuthReady = isAuthReady;
+
+                // Cargar el marcador una vez que la autenticación esté lista
+                if (db) {
+                    loadLeaderboard();
+                }
+            });
+
+        } else {
+             document.getElementById('user-info').textContent = 'Error: Configuración de Firebase no disponible.';
+             console.error("Firebase config is missing.");
+             // Fallback user ID if Firebase config is missing
+             userId = `guest-${Math.random().toString(36).substring(2, 9)}`;
+             window.userId = userId;
+             isAuthReady = true;
+             window.isAuthReady = isAuthReady;
+        }
+
+        // --- Funciones de Firestore ---
+
+        /**
+         * Guarda la puntuación final del usuario en Firestore.
+         * @param {number} score - La puntuación obtenida.
+         */
+        window.saveScore = async (score) => {
+            if (!db || !window.userId || !window.isAuthReady) {
+                console.error("Firestore no está inicializado o el usuario no está autenticado.");
+                return;
+            }
+
+            const username = `Gerente-${window.userId.substring(0, 4)}`; // Nombre simple para el icebreaker
+            const scoreRef = doc(db, 
+                `artifacts/${appId}/public/data/coffee_scores`, 
+                window.userId
+            );
+
+            try {
+                await setDoc(scoreRef, {
+                    userId: window.userId,
+                    username: username,
+                    score: score,
+                    timestamp: new Date().toISOString()
+                }, { merge: true });
+                console.log("Puntuación guardada exitosamente:", score);
+            } catch (error) {
+                console.error("Error al guardar la puntuación:", error);
+            }
+        };
+
+        /**
+         * Carga y escucha los cambios en el marcador global.
+         */
+        function loadLeaderboard() {
+            if (!db || !window.isAuthReady) {
+                return;
+            }
+
+            const scoresColRef = collection(db, `artifacts/${appId}/public/data/coffee_scores`);
+            // Nota: Ordenar por 'score' y limitar los resultados (limitamos en JS para evitar la restricción de orderBy)
+            const q = query(scoresColRef); 
+
+            onSnapshot(q, (snapshot) => {
+                let scores = [];
+                snapshot.forEach((doc) => {
+                    scores.push(doc.data());
+                });
+                
+                // Ordenar en memoria (descendente por score)
+                scores.sort((a, b) => b.score - a.score); 
+
+                // Tomar los top 5
+                const topScores = scores.slice(0, 5);
+
+                const list = document.getElementById('leaderboard-list');
+                list.innerHTML = '';
+
+                if (topScores.length === 0) {
+                    list.innerHTML = '<li class="text-gray-500 text-center">Sé el primero en jugar!</li>';
+                    return;
+                }
+
+                topScores.forEach((s, index) => {
+                    const listItem = document.createElement('li');
+                    const rank = index + 1;
+                    const rankClass = rank === 1 ? 'text-yellow-600 font-extrabold' : 'text-gray-700';
+                    const isCurrentUser = s.userId === window.userId;
+                    const userClass = isCurrentUser ? 'font-bold bg-purple-100 rounded-lg p-1' : '';
+
+                    listItem.className = `flex justify-between items-center text-sm ${userClass}`;
+                    listItem.innerHTML = `
+                        <span class="${rankClass}">#${rank}</span>
+                        <span class="truncate ml-2">${s.username} ${isCurrentUser ? '(Tú)' : ''}</span>
+                        <span class="font-mono text-lg text-purple-700">${s.score}</span>
+                    `;
+                    list.appendChild(listItem);
+                });
+            }, (error) => {
+                console.error("Error listening to leaderboard:", error);
+                document.getElementById('leaderboard-list').innerHTML = 
+                    '<li class="text-red-500 text-center">Error al cargar la clasificación.</li>';
+            });
+        }
+
+    </script>
+
+    <!-- Script del Juego -->
+    <script>
+        // Datos del juego
+        const allQuestions = [
+            // PREGUNTA: Melitta
+            {
+                question: "¿Qué inventó **Melitta Bentz** en 1908, revolucionando la forma en que se prepara el café en casa?",
+                options: ["La primera máquina de espresso automática", "El sistema de cápsulas monodosis", "El filtro de papel para café", "El proceso de tueste por lotes"],
+                correctAnswer: "El filtro de papel para café",
+            },
+            // PREGUNTA: Krupps Lavavajillas
+            {
+                question: "En el contexto de los lavavajillas industriales **Krupps**, ¿cuál es el beneficio principal de un sistema de 'recuperación de calor' (heat recovery system)?",
+                options: ["Permite lavar platos sin detergente", "Reduce el consumo de agua por ciclo", "Acelera el secado de la vajilla", "Ahorra energía precalentando el agua con el vapor saliente"],
+                correctAnswer: "Ahorra energía precalentando el agua con el vapor saliente",
+            },
+            // Pregunta Original
+            {
+                question: "¿Qué perfil de sabor se asocia a menudo con el café de origen **etíope Yirgacheffe**?",
+                options: ["Notas de chocolate negro y nuez", "Toques cítricos y florales como jazmín y bergamota", "Sabor terroso y con cuerpo", "Sabor ahumado y especiado"],
+                correctAnswer: "Toques cítricos y florales como jazmín y bergamota",
+            },
+            // Pregunta Original
+            {
+                question: "¿Qué tipo de bebida de café se prepara tradicionalmente con **partes iguales** de espresso, leche al vapor y espuma de leche?",
+                options: ["Latte", "Flat White", "Macchiato", "Cappuccino"],
+                correctAnswer: "Cappuccino",
+            },
+            // Pregunta Original 3
+            {
+                question: "¿Cuál de estos platos italianos es el maridaje clásico para un vino tinto **Chianti Classico**?",
+                options: ["Tiramisú", "Filete Mignon", "Bistecca alla Fiorentina", "Sopa Minestrone"],
+                correctAnswer: "Bistecca alla Fiorentina",
+            },
+            // Pregunta Original 4
+            {
+                question: "El proceso de fermentar las semillas de cacao es crucial. ¿Cuál es su principal propósito?",
+                options: ["Reducir la humedad", "Desarrollar precursores de sabor y aroma", "Hacerlas más fáciles de moler", "Eliminar toxinas naturales"],
+                correctAnswer: "Desarrollar precursores de sabor y aroma",
+            },
+            // Pregunta Original 5
+            {
+                question: "¿Qué condimento se considera el 'oro negro' de la gastronomía por su alto precio y sabor único?",
+                options: ["Azafrán", "Vainilla de Madagascar", "Cardamomo negro", "Trufa negra"],
+                correctAnswer: "Trufa negra",
+            },
+            // Pregunta Original 6
+            {
+                question: "Los cafés con procesos de fermentación **Natural** tienden a tener qué tipo de cuerpo y dulzura?",
+                options: ["Cuerpo ligero y dulzura baja", "Cuerpo completo y dulzura alta (afrutada)", "Cuerpo medio y notas a nuez", "Cuerpo limpio y seco"],
+                correctAnswer: "Cuerpo completo y dulzura alta (afrutada)",
+            },
+            // Pregunta Original 7
+            {
+                question: "¿Qué ingrediente actúa como agente emulsionante clave en una **Salsa Holandesa**?",
+                options: ["Mantequilla fría", "Yemas de huevo", "Almidón de maíz", "Crema de leche"],
+                correctAnswer: "Yemas de huevo",
+            },
+            // Pregunta Original 9
+            {
+                question: "¿En la repostería francesa, ¿cuál es el término para una 'masa de hojaldre' aireada y en capas?",
+                options: ["Béchamel", "Crème brûlée", "Pâte à choux", "Pâte feuilletée"],
+                correctAnswer: "Pâte feuilletée",
+            },
+            // Pregunta Original 10
+            {
+                question: "¿Qué tipo de licor se utiliza tradicionalmente en la preparación del postre italiano **Tiramisú**?",
+                options: ["Ron Añejo", "Cognac", "Amaretto/Marsala", "Curaçao"],
+                correctAnswer: "Amaretto/Marsala",
+            }
+        ];
+
+        let questions = [];
+        let currentQuestionIndex = 0;
+        let score = 0;
+        let timerSeconds = 60;
+        let gameInterval;
+        let gameActive = false;
+
+        // Referencias a elementos del DOM
+        const questionText = document.getElementById('question-text');
+        const optionsContainer = document.getElementById('options-container');
+        const scoreDisplay = document.getElementById('score');
+        const questionCountDisplay = document.getElementById('question-count');
+        const timerDisplay = document.getElementById('timer');
+        const startButton = document.getElementById('start-button');
+        const gameModal = document.getElementById('game-modal');
+        const modalTitle = document.getElementById('modal-title');
+        const modalMessage = document.getElementById('modal-message');
+
+        /**
+         * Mezcla un array (Algoritmo Fisher-Yates).
+         * @param {Array} array
+         */
+        function shuffle(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
+
+        /**
+         * Reinicia el estado del juego.
+         */
+        window.resetGame = function() {
+            clearInterval(gameInterval);
+            score = 0;
+            currentQuestionIndex = 0;
+            timerSeconds = 60;
+            gameActive = false;
+            
+            // Selecciona 10 preguntas aleatorias y las mezcla
+            questions = shuffle([...allQuestions]).slice(0, 10);
+
+            scoreDisplay.textContent = 'Puntuación: 0';
+            questionCountDisplay.textContent = 'Pregunta: 0/10';
+            timerDisplay.textContent = 'Tiempo: 60s';
+
+            startButton.textContent = 'Iniciar Juego';
+            startButton.style.display = 'block';
+
+            optionsContainer.innerHTML = '';
+            questionText.textContent = 'Presiona "Iniciar Juego" para comenzar el desafío.';
+        }
+
+        /**
+         * Inicia el juego.
+         */
+        window.startGame = function() {
+            if (gameActive) return;
+
+            resetGame(); // Asegurar reinicio completo
+            gameActive = true;
+            startButton.style.display = 'none';
+
+            // Iniciar temporizador
+            gameInterval = setInterval(updateTimer, 1000);
+
+            renderQuestion();
+        }
+
+        /**
+         * Actualiza el temporizador.
+         */
+        function updateTimer() {
+            timerSeconds--;
+            timerDisplay.textContent = `Tiempo: ${timerSeconds}s`;
+
+            if (timerSeconds <= 0) {
+                endGame(false); // Tiempo agotado
+            }
+        }
+
+        /**
+         * Muestra la pregunta actual y sus opciones.
+         */
+        function renderQuestion() {
+            if (currentQuestionIndex >= questions.length) {
+                endGame(true);
+                return;
+            }
+
+            const q = questions[currentQuestionIndex];
+            
+            // Actualizar estadísticas
+            questionCountDisplay.textContent = `Pregunta: ${currentQuestionIndex + 1}/${questions.length}`;
+            scoreDisplay.textContent = `Puntuación: ${score}`;
+
+            // Mostrar pregunta
+            questionText.textContent = q.question;
+            optionsContainer.innerHTML = '';
+
+            // Mostrar opciones mezcladas
+            const shuffledOptions = shuffle([...q.options]);
+
+            shuffledOptions.forEach(option => {
+                const button = document.createElement('button');
+                button.textContent = option;
+                button.className = 'btn-option w-full py-3 px-4 rounded-xl font-medium text-left';
+                button.onclick = () => checkAnswer(button, option, q.correctAnswer);
+                optionsContainer.appendChild(button);
+            });
+        }
+
+        /**
+         * Verifica la respuesta del usuario.
+         * @param {HTMLElement} button - El botón presionado.
+         * @param {string} selectedAnswer - La respuesta seleccionada.
+         * @param {string} correctAnswer - La respuesta correcta.
+         */
+        function checkAnswer(button, selectedAnswer, correctAnswer) {
+            if (!gameActive) return;
+            gameActive = false; // Bloquear interacción mientras se muestra el feedback
+
+            // Deshabilitar todos los botones de opción
+            Array.from(optionsContainer.children).forEach(btn => btn.disabled = true);
+
+            if (selectedAnswer === correctAnswer) {
+                button.classList.add('btn-correct');
+                score += 10;
+            } else {
+                button.classList.add('btn-incorrect');
+                // Resaltar la respuesta correcta
+                Array.from(optionsContainer.children).forEach(btn => {
+                    if (btn.textContent === correctAnswer) {
+                        btn.classList.add('btn-correct');
+                    }
+                });
+            }
+
+            // Pausa antes de pasar a la siguiente pregunta
+            setTimeout(() => {
+                currentQuestionIndex++;
+                gameActive = true;
+                renderQuestion();
+            }, 1200);
+        }
+
+        /**
+         * Finaliza el juego y muestra el modal de resultados.
+         * @param {boolean} completed - Si el juego terminó por completar preguntas.
+         */
+        function endGame(completed) {
+            clearInterval(gameInterval);
+            gameActive = false;
+            
+            // Guardar puntuación si Firebase está listo
+            if (window.saveScore) {
+                window.saveScore(score);
+            }
+
+            if (completed) {
+                modalTitle.textContent = "¡Desafío Completado!";
+                modalMessage.innerHTML = `Terminaste las 10 preguntas. Tu puntuación final es: <span class="font-extrabold text-3xl text-purple-700 block mt-2">${score}</span> puntos.`;
+            } else {
+                modalTitle.textContent = "¡Tiempo Agotado!";
+                modalMessage.innerHTML = `El tiempo se acabó. Tu puntuación final es: <span class="font-extrabold text-3xl text-purple-700 block mt-2">${score}</span> puntos.`;
+            }
+            
+            showModal();
+        }
+
+        /**
+         * Muestra el modal personalizado.
+         */
+        function showModal() {
+            gameModal.classList.remove('hidden');
+            gameModal.classList.add('flex');
+        }
+
+        /**
+         * Oculta el modal personalizado.
+         */
+        window.hideModal = function() {
+            gameModal.classList.add('hidden');
+            gameModal.classList.remove('flex');
+        }
+
+        // Inicialización al cargar la ventana
+        window.onload = function() {
+            resetGame();
+        };
+
+    </script>
+</body>
+</html>
+
